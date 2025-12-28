@@ -1,0 +1,478 @@
+repeat task.wait() until game:IsLoaded()
+getgenv().Config = {
+    TEAM = "Pirates" --Marines
+}
+local Config = getgenv().Config
+
+repeat task.wait() until game.Players.LocalPlayer
+repeat task.wait() until game.Players.LocalPlayer:FindFirstChild("PlayerGui")
+if game:GetService("Players").LocalPlayer.Team == nil then
+    repeat task.wait()
+        for i, v in pairs(game:GetService("Players").LocalPlayer.PlayerGui:GetChildren()) do
+            if string.find(v.Name, "Main") then
+                v.ChooseTeam.Container[Config.TEAM].Frame.TextButton.Size = UDim2.new(0, 10000, 0, 10000)
+                v.ChooseTeam.Container[Config.TEAM].Frame.TextButton.Position = UDim2.new(-4, 0, -5, 0)
+                v.ChooseTeam.Container[Config.TEAM].Frame.TextButton.BackgroundTransparency = 1
+                task.wait(.5)
+                game:GetService("VirtualInputManager"):SendMouseButtonEvent(0, 0, 0, true, game, 1);task.wait(0.05)
+                game:GetService("VirtualInputManager"):SendMouseButtonEvent(0, 0, 0, false, game, 1);task.wait(0.05)
+            end
+        end
+    until game.Players.LocalPlayer.Team ~= nil and game:IsLoaded()
+    task.wait(3)
+end
+
+repeat task.wait() until game:GetService("Players").LocalPlayer
+repeat task.wait() until game:GetService("Players").LocalPlayer:FindFirstChild("PlayerGui")
+
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local plr = Players.LocalPlayer
+
+--========================
+-- CONFIG
+--========================
+local SPEED = 220
+local DOJO_POS  = CFrame.new(5862.036621, 1208.302124, 872.385437)
+local EXTRA_POS = CFrame.new(5801.733887, 1208.568481, 877.088684)
+
+--========================
+-- REMOTES: DOJO QUEST
+--========================
+local function requestQuest()
+    local args = { [1] = { ["NPC"] = "Dojo Trainer", ["Command"] = "RequestQuest" } }
+    local ok, progress = pcall(function()
+        return ReplicatedStorage
+            :WaitForChild("Modules")
+            :WaitForChild("Net")
+            :FindFirstChild("RF/InteractDragonQuest")
+            :InvokeServer(unpack(args))
+    end)
+    if ok then warn("[RequestQuest] OK:", progress) else warn("[RequestQuest] FAILED:", progress) end
+    return ok, progress
+end
+
+local function claimQuest()
+    local args = { [1] = { ["NPC"] = "Dojo Trainer", ["Command"] = "ClaimQuest" } }
+    local ok, progress = pcall(function()
+        return ReplicatedStorage
+            :WaitForChild("Modules")
+            :WaitForChild("Net")
+            :FindFirstChild("RF/InteractDragonQuest")
+            :InvokeServer(unpack(args))
+    end)
+    if ok then warn("[ClaimQuest] OK:", progress) else warn("[ClaimQuest] FAILED:", progress) end
+    return ok, progress
+end
+
+--========================
+-- RANDOM FRUIT (Cousin Buy)
+--========================
+local function randomFruit()
+    local CommF = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("CommF_")
+    local ok, res = pcall(function()
+        return CommF:InvokeServer("Cousin", "Buy")
+    end)
+    if ok then
+        warn("[RandomFruit] OK:", res)
+    else
+        warn("[RandomFruit] FAILED:", res)
+    end
+    return ok, res
+end
+
+--========================
+-- MOVE / TWEEN (root part)
+--========================
+local function toposition(Pos, onDone)
+    local char = plr.Character or plr.CharacterAdded:Wait()
+    local hrp = char:WaitForChild("HumanoidRootPart")
+    local hum = char:FindFirstChildOfClass("Humanoid")
+
+    local xTweenPosition = {}
+    local root = char:FindFirstChild("Root")
+
+    if not root then
+        local K = Instance.new("Part")
+        K.Size = Vector3.new(20, 0.5, 20)
+        K.Name = "Root"
+        K.Anchored = true
+        K.Transparency = 1
+        K.CanCollide = false
+        K.CFrame = hrp.CFrame * CFrame.new(0, 0.6, 0)
+        K.Parent = char
+        root = K
+    end
+
+    local distance = (Pos.Position - hrp.Position).Magnitude
+    local info = TweenInfo.new(distance / SPEED, Enum.EasingStyle.Linear)
+
+    local function PartToPlayers()
+        root.CFrame = hrp.CFrame
+    end
+
+    local function PlayersToPart()
+        hrp.CFrame = root.CFrame
+    end
+
+    if hum and hum.Sit then hum.Sit = false end
+
+    if distance <= 10 then
+        root.CFrame = Pos
+        hrp.CFrame = Pos
+        if typeof(onDone) == "function" then onDone() end
+        return xTweenPosition
+    end
+
+    local tweenObj = TweenService:Create(root, info, { CFrame = Pos })
+    tweenObj:Play()
+
+    function xTweenPosition:Stop()
+        pcall(function() tweenObj:Cancel() end)
+    end
+
+    local running = true
+    task.spawn(function()
+        while running and tweenObj.PlaybackState == Enum.PlaybackState.Playing do
+            task.wait()
+            pcall(function()
+                PlayersToPart()
+                if (root.Position - hrp.Position).Magnitude >= 1 then
+                    PartToPlayers()
+                end
+            end)
+        end
+    end)
+
+    tweenObj.Completed:Connect(function()
+        running = false
+        pcall(function() hrp.CFrame = root.CFrame end)
+        if typeof(onDone) == "function" then onDone() end
+    end)
+
+    return xTweenPosition
+end
+
+--========================
+-- DROP FRUITS FUNCTIONS
+--========================
+local function hideDialogueIfAny()
+    local ok = pcall(function()
+        local pg = plr:FindFirstChildOfClass("PlayerGui")
+        if not pg then return end
+        local main = pg:FindFirstChild("Main")
+        if not main then return end
+        local dlg = main:FindFirstChild("Dialogue")
+        if dlg and dlg.Visible == true then dlg.Visible = false end
+    end)
+    return ok
+end
+
+local function EquipWeapon(toolName)
+    local char = plr.Character or plr.CharacterAdded:Wait()
+    local humanoid = char:FindFirstChildOfClass("Humanoid")
+    if not humanoid then return nil end
+
+    local tool = char:FindFirstChild(toolName)
+    if not tool then
+        local bp = plr:FindFirstChildOfClass("Backpack")
+        if bp then tool = bp:FindFirstChild(toolName) end
+    end
+
+    if tool and tool:IsA("Tool") then
+        pcall(function() humanoid:EquipTool(tool) end)
+        return tool
+    end
+
+    return nil
+end
+
+local function dropToolFruitByName(name)
+    local char = plr.Character or plr.CharacterAdded:Wait()
+
+    EquipWeapon(name)
+    task.wait(0.1)
+    hideDialogueIfAny()
+    EquipWeapon(name)
+    task.wait(0.05)
+
+    local toolInChar = char:FindFirstChild(name)
+    if not toolInChar then return false end
+
+    local eatRemote = toolInChar:FindFirstChild("EatRemote")
+    if not eatRemote then return false end
+
+    local ok = pcall(function()
+        if eatRemote:IsA("RemoteFunction") then
+            eatRemote:InvokeServer("Drop")
+        elseif eatRemote:IsA("RemoteEvent") then
+            eatRemote:FireServer("Drop")
+        else
+            error("EatRemote is not RemoteFunction/RemoteEvent")
+        end
+    end)
+
+    return ok
+end
+
+local function DropFruits()
+    local dropped = 0
+
+    local bp = plr:FindFirstChildOfClass("Backpack")
+    if bp then
+        for _, tool in ipairs(bp:GetChildren()) do
+            if tool:IsA("Tool") and string.find(tool.Name, "Fruit") then
+                if dropToolFruitByName(tool.Name) then dropped += 1 end
+            end
+        end
+    end
+
+    local char = plr.Character or plr.CharacterAdded:Wait()
+    for _, tool in ipairs(char:GetChildren()) do
+        if tool:IsA("Tool") and string.find(tool.Name, "Fruit") then
+            if dropToolFruitByName(tool.Name) then dropped += 1 end
+        end
+    end
+
+    print("[DropFruits] Dropped:", dropped)
+    return dropped
+end
+
+--========================
+-- COLLECT FRUITS
+--========================
+local function collectFruits(Succes)
+    if not Succes then return 0 end
+
+    local char = plr.Character or plr.CharacterAdded:Wait()
+    local hrp = char:WaitForChild("HumanoidRootPart")
+
+    local moved = 0
+    for _, v1 in pairs(workspace:GetChildren()) do
+        if typeof(v1) == "Instance" and string.find(v1.Name, "Fruit") then
+            local handle = v1:FindFirstChild("Handle")
+            if handle and handle:IsA("BasePart") then
+                pcall(function()
+                    handle.CFrame = hrp.CFrame
+                end)
+                moved += 1
+            end
+        end
+    end
+
+    print("[CollectFruits] Moved:", moved)
+    return moved
+end
+
+--========================
+-- GUI (5 buttons)
+--========================
+local pg = plr:WaitForChild("PlayerGui")
+pcall(function()
+    local old = pg:FindFirstChild("DojoToolsGUI")
+    if old then old:Destroy() end
+end)
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "DojoToolsGUI"
+gui.ResetOnSpawn = false
+gui.Parent = pg
+
+local frame = Instance.new("Frame")
+frame.Parent = gui
+frame.Size = UDim2.new(0, 260, 0, 334) -- cao hơn để đủ 5 nút
+frame.Position = UDim2.new(0, 20, 0.52, -167)
+frame.BackgroundColor3 = Color3.fromRGB(15, 15, 15)
+frame.BorderSizePixel = 0
+Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 14)
+
+-- drag
+do
+    local UIS = game:GetService("UserInputService")
+    local dragging, dragStart, startPos
+    frame.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 then
+            dragging = true
+            dragStart = input.Position
+            startPos = frame.Position
+            input.Changed:Connect(function()
+                if input.UserInputState == Enum.UserInputState.End then dragging = false end
+            end)
+        end
+    end)
+    UIS.InputChanged:Connect(function(input)
+        if dragging and input.UserInputType == Enum.UserInputType.MouseMovement then
+            local delta = input.Position - dragStart
+            frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+        end
+    end)
+end
+
+local title = Instance.new("TextLabel")
+title.Parent = frame
+title.BackgroundTransparency = 1
+title.Size = UDim2.new(1, -16, 0, 24)
+title.Position = UDim2.new(0, 8, 0, 6)
+title.Text = "DOJO TOOLBOX"
+title.Font = Enum.Font.GothamBold
+title.TextSize = 15
+title.TextColor3 = Color3.fromRGB(255, 255, 255)
+title.TextXAlignment = Enum.TextXAlignment.Left
+
+local status = Instance.new("TextLabel")
+status.Parent = frame
+status.BackgroundTransparency = 1
+status.Size = UDim2.new(1, -16, 0, 18)
+status.Position = UDim2.new(0, 8, 0, 30)
+status.Text = "Auto: đang bay lên Dojo để RequestQuest..."
+status.Font = Enum.Font.Gotham
+status.TextSize = 12
+status.TextColor3 = Color3.fromRGB(200, 200, 200)
+status.TextXAlignment = Enum.TextXAlignment.Left
+
+local function makeBtn(text, y)
+    local b = Instance.new("TextButton")
+    b.Parent = frame
+    b.Size = UDim2.new(1, -16, 0, 44)
+    b.Position = UDim2.new(0, 8, 0, y)
+    b.BackgroundColor3 = Color3.fromRGB(35, 35, 35)
+    b.BorderSizePixel = 0
+    b.Text = text
+    b.Font = Enum.Font.GothamBold
+    b.TextSize = 13
+    b.TextColor3 = Color3.fromRGB(235, 235, 235)
+    Instance.new("UICorner", b).CornerRadius = UDim.new(0, 12)
+    return b
+end
+
+local btnClaim   = makeBtn("CLAIM QUEST (GO DOJO)", 56)
+local btnDrop    = makeBtn("DROP FRUITS", 108)
+local btnGo      = makeBtn("GO TO COORD", 160)
+local btnCollect = makeBtn("COLLECT FRUITS", 212)
+local btnRandom  = makeBtn("RANDOM FRUIT", 264) -- nút mới
+
+local busy = true
+
+local function lockButtons(isLocked)
+    local v = not isLocked
+    btnClaim.AutoButtonColor   = v
+    btnDrop.AutoButtonColor    = v
+    btnGo.AutoButtonColor      = v
+    btnCollect.AutoButtonColor = v
+    btnRandom.AutoButtonColor  = v
+end
+
+--========================
+-- AUTO FIRST: GO DOJO + RequestQuest
+--========================
+task.spawn(function()
+    lockButtons(true)
+
+    status.Text = "Auto: bay lên Dojo..."
+    toposition(DOJO_POS, function()
+        task.wait(0.25)
+        status.Text = "Auto: RequestQuest..."
+        local ok = select(1, requestQuest())
+        status.Text = ok and "Auto done: RequestQuest OK! (Ready)" or "Auto done: RequestQuest FAIL (xem warn) (Ready)"
+        lockButtons(false)
+        busy = false
+    end)
+end)
+
+--========================
+-- BUTTON EVENTS
+--========================
+btnClaim.MouseButton1Click:Connect(function()
+    if busy then return end
+    busy = true
+    lockButtons(true)
+    btnClaim.Text = "RUNNING..."
+    status.Text = "Bay lên Dojo..."
+
+    toposition(DOJO_POS, function()
+        task.wait(0.25)
+        status.Text = "ClaimQuest..."
+        local ok = select(1, claimQuest())
+        status.Text = ok and "ClaimQuest OK!" or "ClaimQuest FAIL (xem warn)"
+        task.wait(0.8)
+
+        btnClaim.Text = "CLAIM QUEST (GO DOJO)"
+        lockButtons(false)
+        busy = false
+    end)
+end)
+
+btnDrop.MouseButton1Click:Connect(function()
+    if busy then return end
+    busy = true
+    lockButtons(true)
+    btnDrop.Text = "DROPPING..."
+    status.Text = "Dropping fruits..."
+
+    local ok, res = pcall(function()
+        return DropFruits()
+    end)
+
+    status.Text = ok and ("Dropped: " .. tostring(res)) or ("Drop error: " .. tostring(res))
+    task.wait(0.8)
+
+    btnDrop.Text = "DROP FRUITS"
+    lockButtons(false)
+    busy = false
+end)
+
+btnGo.MouseButton1Click:Connect(function()
+    if busy then return end
+    busy = true
+    lockButtons(true)
+    btnGo.Text = "MOVING..."
+    status.Text = "Bay tới tọa độ..."
+
+    toposition(EXTRA_POS, function()
+        status.Text = "Đã tới tọa độ!"
+        task.wait(0.8)
+        btnGo.Text = "GO TO COORD"
+        lockButtons(false)
+        busy = false
+    end)
+end)
+
+btnCollect.MouseButton1Click:Connect(function()
+    if busy then return end
+    busy = true
+    lockButtons(true)
+    btnCollect.Text = "COLLECTING..."
+    status.Text = "Đang kéo fruit về người..."
+
+    local ok, movedOrErr = pcall(function()
+        return collectFruits(true)
+    end)
+
+    status.Text = ok and ("Collect done! Moved: " .. tostring(movedOrErr)) or ("Collect error: " .. tostring(movedOrErr))
+    task.wait(0.8)
+
+    btnCollect.Text = "COLLECT FRUITS"
+    lockButtons(false)
+    busy = false
+end)
+
+btnRandom.MouseButton1Click:Connect(function()
+    if busy then return end
+    busy = true
+    lockButtons(true)
+    btnRandom.Text = "ROLLING..."
+    status.Text = "Random fruit (Cousin Buy)..."
+
+    local ok, res = randomFruit()
+    if ok then
+        status.Text = "Random OK! (xem warn/log)"
+    else
+        status.Text = "Random FAIL (xem warn)"
+    end
+
+    task.wait(0.8)
+    btnRandom.Text = "RANDOM FRUIT"
+    lockButtons(false)
+    busy = false
+end)
